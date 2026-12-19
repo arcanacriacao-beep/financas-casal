@@ -1,5 +1,5 @@
 // Cache do app para abrir rápido e funcionar offline. Os dados ficam no app (localStorage + Supabase).
-const V = 'fin-v3';
+const V = 'fin-v4';
 const FILES = ['./', 'index.html', 'styles.css', 'manifest.webmanifest', 'js/app.js', 'js/core.js', 'js/store.js', 'js/ui.js', 'js/config.js', 'js/look.js', 'icons/icon-192.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(V).then((c) => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== V).map((x) => caches.delete(x))))); self.clients.claim(); });

@@ -168,17 +168,16 @@ function viewInicio() {
   const cardsHtml = S.all('card').map((c) => {
     const inv = e.invoice(c.id, invoiceMonthFor(c, t));
     const open = [0, 1].map((k) => e.invoice(c.id, addMonths(ym(t), k))).find((i) => i.open > 0 && i.due >= t) || inv;
-    return `<button class="ccard" data-act="open-card" data-id="${esc(c.id)}" style="--c:${cardColor(c)};--i:${cardInk(c)}"><small>${esc(c.name)}</small><b>${money0(open.open || open.amount)}</b><small>vence ${esc(br(open.due).slice(0, 5))}</small></button>`;
+    return `<button class="ccard" data-act="open-card" data-id="${esc(c.id)}" style="--c:${cardColor(c)};--i:${cardInk(c)}"><small>${esc(c.name)}</small><b>${money(open.open || open.amount)}</b><small>vence ${esc(br(open.due).slice(0, 5))}</small></button>`;
   }).join('');
+  const mr = monthResult();
   return header(me() ? `Oi, ${me()}` : 'Início') + quickAdd() + `
-  <section class="card hero tone-${fb.free < 0 ? 'neg' : fb.free < 50000 ? 'warn' : 'ok'}" data-act="due-list">
-    <small>Livre depois de tudo até ${esc(br(fb.until).slice(0, 5))}</small>
-    <div class="big">${money0(fb.free)}</div>
-    <div class="flowbar"><div><span class="in" style="width:${inPct}%"></span></div><div><span class="out" style="width:${outPct}%"></span></div></div>
-    <div class="flowlbl"><span>⬆ entra ${money0(tot)}</span><span>⬇ sai ${money0(out)}</span></div>
-    <div class="endpill ${endMonth < 0 ? 'neg' : 'ok'}">Fim do mês: ${money0(endMonth)}</div>
+  <section class="card hero tone-${mr.result < 0 ? 'neg' : 'ok'}" data-act="month-result">
+    <small>Resultado até ${esc(br(mr.end).slice(0, 5))}</small>
+    <div class="big">${mr.result < 0 ? '−' : ''}${money0(Math.abs(mr.result))}</div>
+    <div class="io"><div><small>⬆ Entra</small><b>${money0(mr.in)}</b></div><div><small>⬇ Sai</small><b>${money0(mr.out)}</b></div></div>
   </section>
-  ${alerts.length ? `<div class="alertpills">${alerts.slice(0, 3).map(([k, i, a]) => `<span class="apill ${k}">${i} ${esc(a)}</span>`).join('')}</div>` : ''}
+  ${alerts.filter((x) => x[2].indexOf('Falta') !== 0).length ? `<div class="alertpills">${alerts.filter((x) => x[2].indexOf('Falta') !== 0).slice(0, 3).map(([k, ic, a]) => `<span class="apill ${k}">${ic} ${esc(a)}</span>`).join('')}</div>` : ''}
   <section class="card">
     <div class="h2row"><h2>Quanto ainda posso gastar</h2><button class="link" data-act="tab" data-tab="orcamento">todas</button></div>
     <div class="tiles">${variable.slice(0, 8).map(tile).join('')}</div>
@@ -194,6 +193,40 @@ function cardMark(r, m, paid) {
   const im = invoiceMonthFor(c, it?.date || m + '-10');
   return `<i class="card ${paid ? 'ok' : ''}" style="--c:${cardColor(c)}" data-act="open-card" data-id="${esc(c.id)}" data-m="${im}" role="button" aria-label="Paga junto com a fatura ${esc(c.name)}">${paid ? '✓' : '💳'}</i>`;
 }
+// Contas fixas do mês, uma linha por conta (inclui as que saem da mesada, como a TAG).
+function fixedBills(m) {
+  const e = eng();
+  return e.recurrenceItems(m).filter((i) => i.rec.kind === 'despesa' && !i.rec.fillBudget && !i.rec.scenario && i.amount > 0).sort((a, b) => a.date.localeCompare(b.date) || a.rec.desc.localeCompare(b.rec.desc));
+}
+function fixedSections(m) {
+  const bills = fixedBills(m); const noCard = bills.filter((i) => !i.rec.cardId);
+  const byCard = {}; for (const i of bills.filter((x) => x.rec.cardId)) (byCard[i.rec.cardId] ||= []).push(i);
+  const sum = (l) => l.reduce((s, i) => s + i.amount, 0);
+  let html = `<section class="card"><div class="h2row"><h2>⚡ Contas fixas sem cartão</h2><b>${money(sum(noCard))}</b></div><small class="muted">Pix e boleto: marque cada uma quando pagar.</small><ul class="fixed">${noCard.map(fixedRow).join('')}</ul></section>`;
+  for (const [cid, list] of Object.entries(byCard)) {
+    const c = S.get(cid); if (!c) continue; const im = invoiceMonthFor(c, list[0].date); const inv = eng().invoice(c.id, im);
+    html += `<section class="card cardgroup" style="--c:${cardColor(c)};--i:${cardInk(c)}"><button class="cghead" data-act="open-card" data-id="${esc(c.id)}" data-m="${im}"><span>💳 ${esc(c.name)}</span><small>fatura vence ${esc(br(inv.due).slice(0, 5))} · ${esc(inv.status)}</small></button><small class="muted">Ficam pagas quando a fatura for paga.</small><ul class="fixed">${list.map(fixedRow).join('')}</ul><div class="kv"><span class="muted">Contas fixas neste cartão</span><b>${money(sum(list))}</b></div></section>`;
+  }
+  return html;
+}
+function fixedRow(i) {
+  const r = i.rec, c = eng().catById[r.cat]; const l = catLook(c); const card = r.cardId && S.get(r.cardId);
+  let mark;
+  if (card) {
+    const im = invoiceMonthFor(card, i.date); const paid = i.linked || eng().invoice(card.id, im).status === 'paga';
+    mark = `<i class="card ${paid ? 'ok' : ''}" style="--c:${cardColor(card)}" data-act="open-card" data-id="${esc(card.id)}" data-m="${im}" role="button" aria-label="Paga junto com a fatura ${esc(card.name)}">${paid ? '✓' : '💳'}</i>`;
+  } else mark = i.linked ? `<i class="ok">✓</i>` : `<i data-act="rec-pay" data-rec="${esc(r.id)}" data-m="${i.month}" role="button" aria-label="Marcar como pago"></i>`;
+  return `<li data-act="cat-detail" data-cat="${esc(r.cat)}">${chipIcon(l.icon, l.color, 32)}<span>${esc(r.desc)}<small class="muted"> · dia ${esc(i.date.slice(8))}</small></span><b>${money(i.amount)}</b>${mark}</li>`;
+}
+// Resultado do mês financeiro: de hoje até o fim do mês em que caem as contas pagas pela próxima renda (no mínimo até o dia 10).
+function monthResult() {
+  const e = eng(), t = today(); const fb = e.freeBalance();
+  const end = addDays(addMonths(ym(fb.until), 1) + '-01', -1);
+  const p = e.projection(t, end);
+  const ins = p.rows.filter((r) => r.amount > 0), outs = p.rows.filter((r) => r.amount < 0);
+  const inn = p.opening + ins.reduce((s, r) => s + r.amount, 0), out = -outs.reduce((s, r) => s + r.amount, 0);
+  return { end, in: inn, out, result: inn - out, ins, outs, opening: p.opening };
+}
 function tile(r) {
   const l = catLook(r.cat); const used = r.spent + r.reserved; const pct = r.limit ? Math.round((used / r.limit) * 100) : 0;
   const mes = r.cat.id.startsWith('mesada'); const val = mes ? r.reserved : r.available == null ? r.spent : r.available;
@@ -203,7 +236,7 @@ function agendaRow(x) {
   const act = x.recItem ? `data-act="rec-confirm" data-rec="${esc(x.recItem.rec.id)}" data-m="${x.recItem.month}"` : x.invoice ? `data-act="open-card" data-id="${esc(x.invoice.card.id)}" data-m="${x.invoice.month}"` : x.receivable ? `data-act="receive" data-id="${esc(x.receivable.id)}"` : x.tx ? `data-act="edit-tx" data-id="${esc(x.tx.id)}"` : '';
   const d = x.recItem?.date || x.date;
   const look = x.invoice ? { icon: '💳', color: cardColor(x.invoice.card) } : x.receivable ? { icon: '↩️', color: '#5560c8' } : x.recItem ? catLook(eng().catById[x.recItem.rec.cat]) : x.kind === 'variavel' ? { icon: '🛒', color: '#e8833a' } : { icon: x.amount > 0 ? '💰' : '•', color: '#8a8f94' };
-  return `<li ${act} class="${x.overdue ? 'late' : ''}"><span class="date"><b>${esc(d.slice(8))}</b><small>${esc(monthName(ym(d), true).slice(0, 3))}</small></span>${chipIcon(look.icon, look.color, 34)}<span class="nm">${esc(x.label)}</span><b class="${x.amount > 0 ? 'pos' : ''}">${money0(Math.abs(x.amount))}</b></li>`;
+  return `<li ${act} class="${x.overdue ? 'late' : ''}"><span class="date"><b>${esc(d.slice(8))}</b><small>${esc(monthName(ym(d), true).slice(0, 3))}</small></span>${chipIcon(look.icon, look.color, 34)}<span class="nm">${esc(x.label)}</span><b class="${x.amount > 0 ? 'pos' : ''}">${money(Math.abs(x.amount))}</b></li>`;
 }
 function recurrenceActiveSafe(r, m) { return r.start && r.start <= m && (!r.end || m <= r.end); }
 function evRow(x) {
@@ -383,7 +416,7 @@ function viewOrcamento() {
   return header('Categorias') + monthPills() + `
   <section class="card sumcard">${donut(pct, '#2f5d50', `<b>${pct}%</b>`, 92)}<div><small>Gasto no mês</small><div class="mid">${money0(tot.spent)}</div><small class="muted">de ${money0(tot.limit)} · sobra ${money0(tot.limit - tot.used)}</small>${parc ? `<small class="muted">+ ${money0(parc)} de parcelas antigas</small>` : ''}</div></section>
   <section class="card"><h2>Dia a dia</h2><div class="tiles">${variable.sort((a, b) => (b.limit || 0) - (a.limit || 0)).map(tile).join('')}</div></section>
-  <section class="card"><h2>Contas fixas</h2><ul class="fixed">${fixed.map((r) => { const l = catLook(r.cat); const paid = r.reserved === 0 && r.spent > 0; return `<li data-act="cat-detail" data-cat="${esc(r.cat.id)}">${chipIcon(l.icon, l.color, 32)}<span>${esc(r.cat.name)}</span><b>${money0(r.spent || r.reserved)}</b>${cardMark(r, m, paid)}</li>`; }).join('')}</ul></section>
+  ${fixedSections(m)}
   <section class="card"><h2>Mesadas</h2><div class="tiles">${mesadas.map(tile).join('')}</div><small class="muted">O valor mostrado é o que falta transferir.</small></section>
   <button class="btn ghost block" data-act="new-cat">+ Nova categoria</button>`;
 }
@@ -581,17 +614,17 @@ function viewCartoesTab() {
   <section class="card bank" style="--c:${cardColor(c)};--i:${cardInk(c)}">
     <div class="h2row"><b>${esc(c.name)}</b><button class="link inv" data-act="edit-card" data-id="${esc(c.id)}">ajustar</button></div>
     <small>Fatura de ${esc(monthName(st.cardMonth, true))}</small>
-    <div class="big">${money0(i.amount)}</div>
+    <div class="big">${money(i.amount)}</div>
     <div class="row-btns"><span class="badge ${statusTone}">${esc(i.status)}</span><small>${i.close ? `fecha ${esc(br(i.close).slice(0, 5))} · ` : ''}vence ${esc(br(i.due).slice(0, 5))}</small></div>
     ${c.limit ? `<div class="limbar"><span style="width:${Math.min(100, Math.round((used / c.limit) * 100))}%"></span></div><small>limite livre ${money0(c.limit - used)} de ${money0(c.limit)}</small>` : ''}
   </section>
   ${monthPills('cardMonth', months)}
-  <div class="row-btns"><button class="btn primary" data-act="invoice" data-card="${esc(c.id)}" data-m="${st.cardMonth}">${i.open > 0 ? `Pagar ${money0(i.open)}` : 'Detalhes da fatura'}</button>${i.confirmed != null ? `<small class="muted">total conferido</small>` : `<small class="muted">ainda pode mudar</small>`}</div>
+  <div class="row-btns"><button class="btn primary" data-act="invoice" data-card="${esc(c.id)}" data-m="${st.cardMonth}">${i.open > 0 ? `Pagar ${money(i.open)}` : 'Detalhes da fatura'}</button>${i.confirmed != null ? `<small class="muted">total conferido</small>` : `<small class="muted">ainda pode mudar</small>`}</div>
   <section class="card"><h2>O que tem nesta fatura</h2>
-    ${Object.keys(byCat).length ? Object.entries(byCat).map(([cat, list]) => { const cc = eng().catById[cat]; const l = catLook(cc); const sum = list.reduce((s, x) => s + x.amount, 0); return `<details class="catgrp"><summary>${chipIcon(l.icon, l.color, 32)}<span>${esc(cc?.name || cat)} <small class="muted">${list.length}</small></span><b>${money0(sum)}</b></summary><ul class="list">${list.map((x) => x.kind === 'tx' ? `<li data-act="edit-tx" data-id="${esc(x.tx.id)}"><div>${esc(x.tx.desc || '—')}<br><small class="muted">${dt(x.tx.date)}${REEMBOLSAVEL.has(splitsOf(x.tx)[0].resp) ? ' · reembolsável' : ''}</small></div><b>${money(x.amount)}</b></li>` : x.kind === 'parcela' ? `<li><div>${esc(x.plan.desc)}<br><small class="muted">parcela ${x.n}</small></div><b>${money(x.amount)}</b></li>` : `<li class="plan"><div>${esc(x.rec.desc)}<br><small class="muted">previsto</small></div><b>${money(x.amount)}</b></li>`).join('')}</ul></details>`; }).join('') : empty(i.confirmed != null ? 'Total conferido antes do app. Os itens novos aparecem aqui.' : 'Nada nesta fatura ainda.')}
+    ${Object.keys(byCat).length ? Object.entries(byCat).map(([cat, list]) => { const cc = eng().catById[cat]; const l = catLook(cc); const sum = list.reduce((s, x) => s + x.amount, 0); return `<details class="catgrp"><summary>${chipIcon(l.icon, l.color, 32)}<span>${esc(cc?.name || cat)} <small class="muted">${list.length}</small></span><b>${money(sum)}</b></summary><ul class="list">${list.map((x) => x.kind === 'tx' ? `<li data-act="edit-tx" data-id="${esc(x.tx.id)}"><div>${esc(x.tx.desc || '—')}<br><small class="muted">${dt(x.tx.date)}${REEMBOLSAVEL.has(splitsOf(x.tx)[0].resp) ? ' · reembolsável' : ''}</small></div><b>${money(x.amount)}</b></li>` : x.kind === 'parcela' ? `<li><div>${esc(x.plan.desc)}<br><small class="muted">parcela ${x.n}</small></div><b>${money(x.amount)}</b></li>` : `<li class="plan"><div>${esc(x.rec.desc)}<br><small class="muted">previsto</small></div><b>${money(x.amount)}</b></li>`).join('')}</ul></details>`; }).join('') : empty(i.confirmed != null ? 'Total conferido antes do app. Os itens novos aparecem aqui.' : 'Nada nesta fatura ainda.')}
     ${i.confirmed != null && i.computed !== i.confirmed ? `<small class="muted">${money(i.confirmed - i.computed)} são compras de antes do app.</small>` : ''}
   </section>
-  ${plans.length ? `<section class="card"><h2>Parcelados</h2><ul class="plist">${plans.map((p) => { const inst = planInstallments(p); const left = inst.filter((k) => k.month >= cur).length; const pctDone = Math.round(((inst.length - left) / inst.length) * 100); return `<li data-act="edit-plan" data-id="${esc(p.id)}"><div><b>${esc(p.desc)}</b><div class="gbar" style="--c:${cardColor(c)}"><span style="width:${pctDone}%"></span></div><small class="muted">faltam ${left}× ${esc(fmt(p.parcel))} · até ${esc(monthName(inst[inst.length - 1].month, true))}</small></div><b>${money0(planRemaining(p, addMonths(cur, -1)))}</b></li>`; }).join('')}</ul></section>` : ''}`;
+  ${plans.length ? `<section class="card"><h2>Parcelados</h2><ul class="plist">${plans.map((p) => { const inst = planInstallments(p); const left = inst.filter((k) => k.month >= cur).length; const pctDone = Math.round(((inst.length - left) / inst.length) * 100); return `<li data-act="edit-plan" data-id="${esc(p.id)}"><div><b>${esc(p.desc)}</b><div class="gbar" style="--c:${cardColor(c)}"><span style="width:${pctDone}%"></span></div><small class="muted">faltam ${left}× ${esc(fmt(p.parcel))} · até ${esc(monthName(inst[inst.length - 1].month, true))}</small></div><b>${money(planRemaining(p, addMonths(cur, -1)))}</b></li>`; }).join('')}</ul></section>` : ''}`;
 }
 function pmModal(id) {
   const pm = id ? S.get(id) : null;
@@ -949,8 +982,8 @@ document.addEventListener('click', async (ev) => {
     case 'plan': case 'go-sub': st.tab = 'mais'; st.sub = d.v; render(); window.scrollTo(0, 0); break;
     case 'set-month': st[d.key] = d.m; render(); break;
     case 'rec-pay': {
-      const items = eng().recurrenceItems(d.m).filter((i) => i.rec.cat === d.cat && i.pending && i.rec.kind === 'despesa');
-      if (!items.length) { catDetail(d.cat); break; }
+      const items = eng().recurrenceItems(d.m).filter((i) => (d.rec ? i.rec.id === d.rec : i.rec.cat === d.cat) && i.pending && i.rec.kind === 'despesa' && !i.rec.fillBudget);
+      if (!items.length) break;
       const t = today();
       S.putMany(items.map((i) => ({ rt: 'tx', id: S.uid('t'), type: 'despesa', amount: i.amount, desc: i.rec.desc, date: i.date < t ? i.date : t, accountId: i.rec.cardId ? null : i.rec.accountId || 'caixa', cardId: i.rec.cardId || null, cat: i.rec.cat, resp: i.rec.resp || 'casal', recurrenceId: i.rec.id, recMonth: d.m, status: 'confirmado', origin: 'manual', notes: '' })));
       toast(`✓ ${items.map((i) => i.rec.desc).join(', ')} pago`); break;
@@ -983,6 +1016,7 @@ document.addEventListener('click', async (ev) => {
     case 'pm-aporte': { const pm = S.get(d.id); const ap = (pm.aportes || []).filter((x) => x.amount); if (!(await confirmBox(`Registrar as transferências deste mês? ${ap.map((x) => `${accName(x.accountId)}: ${fmt(x.amount)}`).join('; ')}. Saem do Caixa do casal.`, 'Registrar'))) break; S.putMany(ap.map((x) => ({ rt: 'tx', id: S.uid('t'), type: 'transferencia', amount: x.amount, date: today(), accountId: 'caixa', toAccountId: x.accountId, desc: `Guardar em ${accName(x.accountId)}`, status: 'confirmado', origin: 'plano' }))); toast('Aportes registrados'); break; }
     case 'retirada-go': st.prefill = { type: 'receita', amount: +d.v || null, desc: 'Retirada da Arcana para a transição', accountId: 'caixa', date: today(), recurrenceId: 'r_retirada', recMonth: '2027-01' }; st.ltype = 'receita'; st.edit = null; st.returnTo = 'plano'; st.tab = 'lancar'; render(); window.scrollTo(0, 0); break;
     case 'later-list': { const fb = eng().freeBalance(); openModal(`<h2>Vence de ${dt(addDays(fb.until, 1))} a ${dt(fb.monthEnd)}</h2><ul class="list">${fb.later.map(evRow).join('')}</ul>`); break; }
+    case 'month-result': { const mr = monthResult(); openModal(`<h2>Até ${dt(mr.end)}</h2><h3>⬆ Entra ${money(mr.in)}</h3><ul class="list">${mr.opening ? `<li><div>Saldo de hoje</div><b class="pos">${money(mr.opening)}</b></li>` : ''}${mr.ins.map(evRow).join('')}</ul><h3>⬇ Sai ${money(mr.out)}</h3><ul class="list">${mr.outs.map(evRow).join('')}</ul><p class="small muted">Inclui contas, faturas, mesadas e o orçamento do dia a dia até o fim do mês.</p>`); break; }
     case 'due-list': { const fb = eng().freeBalance(); openModal(`<h2>Vence até ${dt(fb.until)}</h2><ul class="list">${fb.due.map(evRow).join('')}</ul><p class="small muted">Sempre conta tudo até o dia 10, mesmo que o salário entre antes.</p>`); break; }
     case 'cat-detail': catDetail(d.cat); break;
     case 'edit-cat': catModal(d.cat); break;

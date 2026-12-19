@@ -1108,28 +1108,31 @@ function txCsv(list) {
 }
 
 // ---------- login ----------
-function viewLogin(msg = '') {
-  app.innerHTML = `<div class="login"><h1>Finanças do casal</h1><p class="muted">Entre com o seu e-mail. Só os e-mails da Jéssie e da Sônia têm acesso.</p>
-    <form class="card" data-form="login">${field({ name: 'email', label: 'E-mail', type: 'email', required: true, attrs: 'autocomplete="email"' })}${field({ name: 'password', label: 'Senha', type: 'password', required: true, attrs: 'autocomplete="current-password"' })}
-    <input type="hidden" name="mode" value="in">
-    <button class="btn primary block" data-mode="in">Entrar</button>
-    <button class="btn ghost block" data-mode="up">Primeiro acesso: criar senha</button>
-    <button class="link" type="button" data-mode="reset">Esqueci a senha</button>
+function viewLogin(msg = '', mode = 'in') {
+  const up = mode === 'up';
+  app.innerHTML = `<div class="login"><h1>Finanças do casal</h1>
+    <p class="muted">${up ? 'Primeiro acesso: digite o seu e-mail e <b>invente uma senha nova</b> para o app (mínimo 6 letras ou números).' : 'Entre com o seu e-mail e a senha do app. Só os e-mails da Jéssie e da Sônia têm acesso.'}</p>
+    <form class="card" data-form="login">${field({ name: 'email', label: 'E-mail', type: 'email', required: true, attrs: 'autocomplete="email"' })}${field({ name: 'password', label: up ? 'Crie uma senha' : 'Senha', type: 'password', required: true, attrs: `autocomplete="${up ? 'new-password' : 'current-password'}" minlength="6"` })}
+    <input type="hidden" name="mode" value="${up ? 'up' : 'in'}">
+    <button class="btn primary block">${up ? 'Criar meu acesso' : 'Entrar'}</button>
+    ${up ? `<button class="btn ghost block" type="button" data-go="in">Já tenho senha: entrar</button>` : `<button class="btn ghost block" type="button" data-go="up">Primeiro acesso: criar senha</button>
+    <button class="link" type="button" data-go="reset">Esqueci a senha</button>`}
     ${msg ? `<p class="alert warn">${esc(msg)}</p>` : ''}</form></div>`;
-  app.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', (e) => {
-    const form = b.closest('form'); form.elements.mode.value = b.dataset.mode;
-    if (b.dataset.mode === 'reset') { e.preventDefault(); const email = form.elements.email.value; if (!email) return toast('Digite o e-mail'); S.resetPassword(email).then(() => viewLogin('Enviamos um link para criar uma nova senha.')).catch((er) => viewLogin(er.message)); }
+  app.querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => {
+    const form = b.closest('form'); const email = form.elements.email.value;
+    if (b.dataset.go === 'reset') { if (!email) return toast('Digite o e-mail'); S.resetPassword(email).then(() => viewLogin('Enviamos um link para criar uma nova senha.')).catch((er) => viewLogin(er.message)); return; }
+    viewLogin('', b.dataset.go); if (email) app.querySelector('[name=email]').value = email;
   }));
 }
 async function doLogin(form, f) {
   try {
     const res = f.mode === 'up' ? await S.signUp(f.email.trim(), f.password) : await S.signIn(f.email.trim(), f.password);
     handleMode(res);
-  } catch (e) { viewLogin(e.message); }
+  } catch (e) { viewLogin(e.message, f.mode); }
 }
 function handleMode(res) {
   if (res.mode === 'login') return viewLogin();
-  if (res.mode === 'confirm') return viewLogin('Confirme o e-mail pelo link que chegou e depois entre aqui.');
+  if (res.mode === 'confirm') return viewLogin('Pronto! Agora abra o e-mail que o app mandou (veja também o spam), toque no link de confirmação e depois entre aqui com a senha que você criou.');
   if (res.mode === 'denied') { app.innerHTML = `<div class="login card"><h1>Sem acesso</h1><p>Este e-mail não está liberado para o app.</p><button class="btn block" data-act="logout">Sair</button></div>`; return; }
   render();
 }

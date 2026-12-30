@@ -1,0 +1,16 @@
+# Faz uma consulta leve no Supabase a cada 3 dias para o projeto grátis não ser pausado por falta de uso.
+# A chave abaixo é a chave pública (anon), a mesma que já está em js/config.js.
+name: Manter Supabase ativo
+on:
+  schedule:
+    - cron: '17 12 */3 * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Consulta leve na API
+        run: |
+          curl -sS -o /dev/null -w "%{http_code}\n" \
+            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhzcXpreXl0em96bmtoeGZobmttIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2MjkyMjYsImV4cCI6MjExMzIwNTIyNn0.0BO8PTnjMS9DvaaJbdisQfAGabHMvAZ03pFwGR3qxuk" -H "Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InhzcXpreXl0em96bmtoeGZobmttIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTc2MjkyMjYsImV4cCI6MjExMzIwNTIyNn0.0BO8PTnjMS9DvaaJbdisQfAGabHMvAZ03pFwGR3qxuk" \
+            "https://xsqzkyytzoznkhxfhnkm.supabase.co/rest/v1/households?select=id&limit=1"
